@@ -1,0 +1,41 @@
+#!/bin/sh
+# postinst：安装/升级时扫描设备上所有已安装 App，把 bundle id 全部写进注入过滤器。
+# 效果上等于"全局生效"，但用的是 Cydia Substrate 标准过滤器机制（比赌"无过滤器=全局"可靠）。
+# 以后新装了 App 想覆盖，重跑一次本脚本即可：
+#   sh /var/jb/var/lib/dpkg/info/com.zd.vcamrootless.postinst
+OUT=/var/jb/Library/MobileSubstrate/DynamicLibraries/vcamrootless.plist
+
+{
+	echo '<?xml version="1.0" encoding="UTF-8"?>'
+	echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+	echo '<plist version="1.0">'
+	echo '<dict>'
+	echo '	<key>Filter</key>'
+	echo '	<dict>'
+	echo '		<key>Bundles</key>'
+	echo '		<array>'
+
+	for p in /var/containers/Bundle/Application/*/*.app/Info.plist \
+	         /Applications/*.app/Info.plist \
+	         /System/Applications/*.app/Info.plist \
+	         /var/jb/Applications/*.app/Info.plist; do
+		[ -f "$p" ] || continue
+		id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$p" 2>/dev/null | head -1)
+		if [ -z "$id" ]; then
+			id=$(grep -A1 '<key>CFBundleIdentifier</key>' "$p" 2>/dev/null \
+			     | grep -o '<string>[^<]*' | head -1 | sed 's|<string>||')
+		fi
+		[ -n "$id" ] && echo "			<string>$id</string>"
+	done
+
+	echo '		</array>'
+	echo '	</dict>'
+	echo '</dict>'
+	echo '</plist>'
+} > "$OUT" 2>/dev/null || true
+
+chmod 644 "$OUT" 2>/dev/null || true
+chown mobile:mobile "$OUT" 2>/dev/null || true
+
+echo "vcamrootless: 过滤器已按设备上已安装的 App 重建 → $OUT"
+exit 0
