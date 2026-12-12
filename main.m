@@ -5,7 +5,7 @@
 //   开关 → /var/mobile/Library/Preferences/com.zd.vcamrootless.plist 的 Enabled
 // 插件在别的 App 里只读这两个位置，所以"一处设置、全局生效"。
 #import <UIKit/UIKit.h>
-#import <MobileCoreServices/MobileCoreServices.h>
+#import <unistd.h>
 
 static NSString * const kPrefsPath   = @"/var/mobile/Library/Preferences/com.zd.vcamrootless.plist";
 static NSString * const kGlobalDir   = @"/var/mobile/Library/VCam";
@@ -140,7 +140,7 @@ static BOOL VCSavePrefs(NSDictionary *d) {
 - (void)onPick {
     UIImagePickerController *p = [[UIImagePickerController alloc] init];
     p.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
-    p.mediaTypes = @[(NSString *)kUTTypeMovie];
+    p.mediaTypes = @[@"public.movie"];
     p.delegate = self;
     [self presentViewController:p animated:YES completion:nil];
 }
