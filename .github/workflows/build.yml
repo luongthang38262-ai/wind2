@@ -1,0 +1,135 @@
+name: build
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make clang lld llvm perl libssl-dev libplist-dev libpng-dev libjpeg-dev libtiff-dev libwebp-dev liblcms2-dev libzstd-dev liblzma-dev libcurl4-openssl-dev zlib1g-dev fakeroot xz-utils unzip
+
+      - name: theos-sdk
+        run: |
+          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
+          mkdir -p "$HOME/theos/sdks"
+          curl -L https://github.com/theos/sdks/archive/master.tar.gz | tar xz -C /tmp
+          mv /tmp/sdks-master/* "$HOME/theos/sdks/" || true
+          ls -d "$HOME/theos/sdks"/iPhoneOS*.sdk | tail -3
+
+      - name: ldid
+        run: |
+          git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
+          make -C /tmp/ldid -j"$(nproc)" || make -C /tmp/ldid
+          sudo install -m 755 /tmp/ldid/ldid /usr/local/bin/ldid
+          which ldid
+
+      - name: toolchain-shim
+        run: |
+          BIN="$HOME/theos/toolchain/linux/iphone/bin"
+          mkdir -p "$BIN"
+          ln -sf "$(command -v clang)" "$BIN/clang"
+          ln -sf "$(command -v clang++)" "$BIN/clang++"
+          ln -sf "$(command -v clang)" "$BIN/cc"
+          ln -sf "$(command -v clang++)" "$BIN/c++"
+          ln -sf "$(command -v ldid)" "$BIN/ldid"
+          ln -sf "$(command -v ldid)" "$HOME/theos/bin/ldid" || true
+
+          STRIP=""
+          for c in llvm-strip llvm-strip-20 llvm-strip-19 llvm-strip-18 llvm-strip-17 llvm-strip-16; do
+            if command -v "$c" >/dev/null 2>&1; then STRIP="$(command -v "$c")"; break; fi
+          done
+          if [ -z "$STRIP" ]; then
+            STRIP="$(ls /usr/lib/llvm-*/bin/llvm-strip 2>/dev/null | head -1)"
+          fi
+          if [ -z "$STRIP" ]; then STRIP=/bin/true; fi
+          echo "STRIP=$STRIP"
+          ln -sf "$STRIP" "$BIN/strip"
+
+          if [ -x /usr/bin/ld64.lld ]; then
+            LLDTOOL=/usr/bin/ld64.lld; FLAVOR=""
+          elif [ -x /usr/bin/lld ]; then
+            LLDTOOL=/usr/bin/lld; FLAVOR="-flavor darwin"
+          else
+            LLDTOOL="$(command -v ld64.lld || command -v lld)"; FLAVOR=""
+          fi
+          echo "LLDTOOL=$LLDTOOL FLAVOR=$FLAVOR"
+
+          cp ld-shim.sh "$BIN/ld"
+          sed -i "s|@LLDTOOL@|$LLDTOOL|g" "$BIN/ld"
+          sed -i "s|@FLAVOR@|$FLAVOR|g" "$BIN/ld"
+          chmod +x "$BIN/ld"
+          cp "$BIN/ld" "$BIN/ld64"
+          cp "$BIN/ld" "$BIN/ld64.lld"
+          tail -2 "$BIN/ld"
+
+      - name: makefile
+        run: |
+          {
+            printf '%s\n' 'TARGET := iphone:clang:latest:15.0'
+            printf '%s\n' 'ARCHS = arm64'
+            printf '%s\n' 'THEOS_PACKAGE_SCHEME = rootless'
+            printf '%s\n' 'include $(THEOS)/makefiles/common.mk'
+            printf '%s\n' 'TWEAK_NAME = vcamrootless'
+            printf '%s\n' 'vcamrootless_FILES = Tweak.xm VCConfig.m VCPlayer.m VCProxy.m VCPreview.m'
+            printf '%s\n' 'vcamrootless_CFLAGS = -fobjc-arc -O2'
+            printf '%s\n' 'vcamrootless_FRAMEWORKS = Foundation UIKit AVFoundation CoreMedia CoreVideo CoreImage QuartzCore ImageIO'
+            printf '%s\n' 'include $(THEOS_MAKE_PATH)/tweak.mk'
+            printf '%s\n' ''
+            printf '%s\n' 'APPLICATION_NAME = VCamSettings'
+            printf '%s\n' 'VCamSettings_FILES = main.m'
+            printf '%s\n' 'VCamSettings_FRAMEWORKS = UIKit Foundation MobileCoreServices'
+            printf '%s\n' 'VCamSettings_RESOURCE_DIRS = Resources'
+            printf '%s\n' 'VCamSettings_CODESIGN_FLAGS = -SVCamSettings.entitlements'
+            printf '%s\n' 'include $(THEOS_MAKE_PATH)/application.mk'
+          } > Makefile
+          cat -A Makefile
+
+      - name: build
+        run: |
+          set -o pipefail
+          export THEOS="$HOME/theos"
+          BIN="$THEOS/toolchain/linux/iphone/bin"
+          export PATH="$BIN:$THEOS/bin:/usr/local/bin:$PATH"
+          rm -f vcamrootless.plist
+          if ! make package FINALPACKAGE=1 2>&1 | tee build.log; then
+            echo "===== 链接器实际参数 ====="
+            tail -n 4 /tmp/ld.log 2>/dev/null || echo "(没有 ld.log)"
+            echo "===== 编译失败，最后 80 行 ====="
+            tail -n 80 build.log
+            exit 1
+          fi
+          tail -n 30 build.log
+          ls -lh packages/
+
+      - name: 失败时把日志贴成 commit 评论
+        if: failure()
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "--- build.log tail ---"
+            tail -n 200 build.log 2>/dev/null || echo "no build.log"
+            echo "--- /tmp/ld.log ---"
+            tail -n 6 /tmp/ld.log 2>/dev/null || echo "no ld.log"
+          } > /tmp/all.log
+          jq -Rs '{body: .}' < /tmp/all.log > /tmp/p.json
+          curl -sS -X POST \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            --data @/tmp/p.json \
+            "https://api.github.com/repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
+            -o /tmp/resp.json || true
+          head -c 200 /tmp/resp.json || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vcamrootless-deb
+          path: "**/packages/*.deb"
