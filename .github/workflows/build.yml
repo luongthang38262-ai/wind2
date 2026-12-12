@@ -75,7 +75,7 @@ jobs:
           {
             printf '%s\n' 'TARGET := iphone:clang:latest:15.0'
             printf '%s\n' 'ARCHS = arm64'
-            printf '%s\n' 'THEOS_PACKAGE_SCHEME = rootless'
+            printf '%s\n' 'THEOS_PACKAGE_SCHEME = roothide'
             printf '%s\n' 'include $(THEOS)/makefiles/common.mk'
             printf '%s\n' 'TWEAK_NAME = vcamrootless'
             printf '%s\n' 'vcamrootless_FILES = Tweak.xm VCConfig.m VCPlayer.m VCProxy.m VCPreview.m'
