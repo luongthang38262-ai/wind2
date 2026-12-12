@@ -98,6 +98,7 @@ jobs:
           export THEOS="$HOME/theos"
           BIN="$THEOS/toolchain/linux/iphone/bin"
           export PATH="$BIN:$THEOS/bin:/usr/local/bin:$PATH"
+          chmod +x layout/DEBIAN/postinst
           if ! make package FINALPACKAGE=1 2>&1 | tee build.log; then
             echo "===== 链接器实际参数 ====="
             tail -n 4 /tmp/ld.log 2>/dev/null || echo "(没有 ld.log)"
